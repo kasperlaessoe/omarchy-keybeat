@@ -121,6 +121,12 @@ Item {
   property bool meterCompound: false
   property bool meterSure: false
   property int barPosition: 0
+  // A second layer against the beat: polyBeats beats against polyAgainst of
+  // the other layer in one cycle (3:2), 0 when there is none; cyclePosition
+  // is the beat's place in the cycle (0-based), -1 while unknown.
+  property int polyBeats: 0
+  property int polyAgainst: 0
+  property int cyclePosition: -1
   property var chroma: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
   property var track: null
   property var history: []
@@ -260,6 +266,9 @@ Item {
     meterCompound = false
     meterSure = false
     barPosition = 0
+    polyBeats = 0
+    polyAgainst = 0
+    cyclePosition = -1
     chroma = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
     track = null
   }
@@ -327,6 +336,8 @@ Item {
     if (m.type === "beat") {
       var b = Number(m.bar)
       barPosition = isFinite(b) && b >= 1 && b <= 7 ? Math.floor(b) : 0
+      var c = Number(m.cycle)
+      cyclePosition = m.cycle !== null && isFinite(c) && c >= 0 && c < polyBeats ? Math.floor(c) : -1
       root.beat(barPosition)
     } else if (m.type === "status") {
       silent = m.silent === true
@@ -343,6 +354,12 @@ Item {
       meterBeats = named || (guess ? guess.beats : 0)
       meterCompound = named ? m.compound === true : (guess ? guess.compound : false)
       meterSure = named !== 0
+      var pb = m.poly ? Number(m.poly.beats) : 0
+      var pa = m.poly ? Number(m.poly.against) : 0
+      var okPoly = isFinite(pb) && isFinite(pa) && pb >= 2 && pb <= 12 && pa >= 2 && pa <= 16 && pb !== pa
+      polyBeats = okPoly ? Math.floor(pb) : 0
+      polyAgainst = okPoly ? Math.floor(pa) : 0
+      if (!okPoly) cyclePosition = -1
       if (Array.isArray(m.chroma) && m.chroma.length === 12) {
         var c = []
         for (var i = 0; i < 12; i++) c.push(num(m.chroma[i], 0, 1, 0))

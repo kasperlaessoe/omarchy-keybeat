@@ -53,6 +53,17 @@ BarWidget {
   property bool meterCompound: svc ? svc.meterCompound : false
   property bool meterSure: svc ? svc.meterSure : false
   property int barPosition: svc ? svc.barPosition : 0
+  property int polyBeats: svc ? svc.polyBeats : 0
+  property int polyAgainst: svc ? svc.polyAgainst : 0
+  property int cyclePosition: svc ? svc.cyclePosition : -1
+  readonly property bool hasPoly: polyBeats >= 2 && polyAgainst >= 2
+  // The other layer's place in the cycle (0-based), -1 while unknown. The
+  // analyser sends only the beat; the other layer's ticks are timed from
+  // the tempo, between beats.
+  property int otherPosition: -1
+  property real otherFlash: 0
+  property var otherQueue: []
+  onHasPolyChanged: { otherQueue = []; otherTimer.stop(); otherPosition = -1 }
   property var chroma: svc ? svc.chroma : [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
   property var track: svc ? svc.track : null
   property var history: svc ? svc.history : []
@@ -72,7 +83,48 @@ BarWidget {
     function onBeat(bar) {
       if (!root.pulseOn) return
       beatFlash.restart()
+      root.scheduleOther()
     }
+  }
+
+  // At the beat in place p of the cycle, the other layer ticks at each j
+  // with j·R in [p, p + 1), R = beats / against being its period in beats.
+  function scheduleOther() {
+    otherTimer.stop()
+    otherQueue = []
+    var p = cyclePosition
+    if (!hasPoly || p < 0 || bpm <= 0) { otherPosition = -1; return }
+    var r = polyBeats / polyAgainst
+    var ms = 60000 / bpm
+    var now = Date.now()
+    var q = []
+    for (var j = Math.ceil(p / r - 1e-6); j * r < p + 1 - 1e-6; j++) {
+      var delay = (j * r - p) * ms
+      if (delay < 5) tickOther(j % polyAgainst)
+      else q.push({ at: now + delay, j: j % polyAgainst })
+    }
+    otherQueue = q
+    if (q.length > 0) { otherTimer.interval = Math.max(1, Math.round(q[0].at - now)); otherTimer.start() }
+  }
+  function tickOther(j) {
+    otherPosition = j
+    otherBlink.restart()
+  }
+  Timer {
+    id: otherTimer
+    repeat: false
+    onTriggered: {
+      var now = Date.now()
+      var q = root.otherQueue.slice()
+      while (q.length > 0 && q[0].at <= now + 5) root.tickOther(q.shift().j)
+      root.otherQueue = q
+      if (q.length > 0) { interval = Math.max(1, Math.round(q[0].at - now)); start() }
+    }
+  }
+  SequentialAnimation {
+    id: otherBlink
+    PropertyAction { target: root; property: "otherFlash"; value: 0.95 }
+    NumberAnimation { target: root; property: "otherFlash"; to: 0; duration: Style.duration(220); easing.type: Easing.OutCubic }
   }
 
   // ---- naming ---------------------------------------------------------------
@@ -101,6 +153,9 @@ BarWidget {
     if (!compound && beats === 7) return Commons.I18n.formatNumber(7) + "/" + Commons.I18n.formatNumber(8)
     return Commons.I18n.formatNumber(beats) + "/" + Commons.I18n.formatNumber(4)
   }
+  // "3:2": beats against the other layer.
+  readonly property string polyText: hasPoly
+    ? Commons.I18n.formatNumber(polyBeats) + ":" + Commons.I18n.formatNumber(polyAgainst) : ""
   readonly property string meterText: meterBeats < 2 ? ""
     : meterSure ? meterName(meterBeats, meterCompound)
     : strings.t("meter.unsure").arg(meterName(meterBeats, meterCompound))
@@ -135,6 +190,7 @@ BarWidget {
     if (showChord && chordTonic >= 0) parts.push(chordName(chordTonic, chordMinor))
     if (bpm > 0) parts.push(Commons.I18n.formatNumber(Math.round(bpm)))
     if (showMeter && meterSure && meterBeats >= 2) parts.push(meterName(meterBeats, meterCompound))
+    if (showMeter && hasPoly) parts.push(polyText)
     return "\u{F075A} " + parts.join(" · ")
   }
 
@@ -161,28 +217,54 @@ BarWidget {
   }
 
   // Once the meter is known, the underline is a ticker: a segment per beat
-  // of the bar, the current one lit and the downbeat's a little wider.
-  readonly property bool ticker: running && pulseOn && meterSure && meterBeats >= 2 && barPosition > 0
+  // of the bar, the current one lit and the downbeat's a little wider. In a
+  // polyrhythm, it runs over the cycle instead, in even segments, with the
+  // other layer's just below across the same width: three against two.
+  readonly property bool polyTicker: running && pulseOn && hasPoly && cyclePosition >= 0
+  readonly property bool ticker: polyTicker || (running && pulseOn && meterSure && meterBeats >= 2 && barPosition > 0)
+  readonly property int tickerBeats: polyTicker ? polyBeats : meterBeats
   Row {
     id: tickerRow
-    readonly property real span: Math.max(Style.space(14) * root.meterBeats, button.labelWidth * 0.8)
-    readonly property real unit: (span - spacing * (root.meterBeats - 1)) / (root.meterBeats + 0.5)
+    readonly property real span: Math.max(Style.space(14) * Math.max(root.tickerBeats, root.polyTicker ? root.polyAgainst : 0), button.labelWidth * 0.8)
+    readonly property real unit: (span - spacing * (root.tickerBeats - 1)) / (root.tickerBeats + (root.polyTicker ? 0 : 0.5))
     anchors.horizontalCenter: parent.horizontalCenter
     anchors.bottom: parent.bottom
-    anchors.bottomMargin: Style.space(3)
+    anchors.bottomMargin: Style.space(root.polyTicker ? 4 : 3)
     spacing: Style.space(3)
     visible: root.ticker
     Repeater {
-      model: root.ticker ? root.meterBeats : 0
+      model: root.ticker ? root.tickerBeats : 0
       delegate: Rectangle {
         required property int index
-        readonly property bool current: root.barPosition === index + 1
-        width: tickerRow.unit * (index === 0 ? 1.5 : 1)
+        readonly property bool current: root.polyTicker ? root.cyclePosition === index : root.barPosition === index + 1
+        width: tickerRow.unit * (index === 0 && !root.polyTicker ? 1.5 : 1)
         height: Math.max(1, Style.space(2))
         radius: height / 2
         color: current ? Commons.Color.accent : button.foreground
         // beatMark's opacity is the flash level, even while it's hidden.
         opacity: current ? 0.5 + 0.5 * beatMark.opacity : 0.4
+      }
+    }
+  }
+
+  Row {
+    id: otherRow
+    readonly property real unit: (tickerRow.span - spacing * (root.polyAgainst - 1)) / root.polyAgainst
+    anchors.horizontalCenter: parent.horizontalCenter
+    anchors.bottom: parent.bottom
+    anchors.bottomMargin: Style.space(1)
+    spacing: tickerRow.spacing
+    visible: root.polyTicker
+    Repeater {
+      model: root.polyTicker ? root.polyAgainst : 0
+      delegate: Rectangle {
+        required property int index
+        readonly property bool current: root.otherPosition === index
+        width: otherRow.unit
+        height: Math.max(1, Style.space(2))
+        radius: height / 2
+        color: current ? Commons.Color.accent : button.foreground
+        opacity: current ? 0.5 + 0.5 * root.otherFlash : 0.3
       }
     }
   }
@@ -359,6 +441,47 @@ BarWidget {
               font.pixelSize: Style.font.bodySmall
               font.bold: root.meterSure
               opacity: root.meterSure ? 1 : 0.6
+              elide: Text.ElideNone
+            }
+          }
+          // A polyrhythm: a row of dots per layer, the beat's below.
+          Row {
+            anchors.right: parent.right
+            visible: root.hasPoly
+            spacing: Style.space(6)
+            Column {
+              anchors.verticalCenter: parent.verticalCenter
+              spacing: Style.space(3)
+              Repeater {
+                model: root.hasPoly ? [root.polyAgainst, root.polyBeats] : []
+                delegate: Row {
+                  id: layer
+                  required property int modelData
+                  required property int index
+                  readonly property bool other: index === 0
+                  anchors.right: parent.right
+                  spacing: Style.space(3)
+                  Repeater {
+                    model: layer.modelData
+                    delegate: Rectangle {
+                      required property int index
+                      readonly property bool current: (layer.other ? root.otherPosition : root.cyclePosition) === index
+                      anchors.verticalCenter: parent.verticalCenter
+                      width: Style.space(5)
+                      height: width
+                      radius: width / 2
+                      color: current ? Commons.Color.accent : Commons.Color.popups.text
+                      opacity: current ? 1 : 0.25
+                    }
+                  }
+                }
+              }
+            }
+            PlainText {
+              anchors.verticalCenter: parent.verticalCenter
+              text: strings.t("poly.against").arg(Commons.I18n.formatNumber(root.polyBeats)).arg(Commons.I18n.formatNumber(root.polyAgainst))
+              font.pixelSize: Style.font.bodySmall
+              font.bold: true
               elide: Text.ElideNone
             }
           }

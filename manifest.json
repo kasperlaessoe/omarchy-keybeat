@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "kasper.keybeat",
   "name": "Key & Beat",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "author": "kasper",
   "description": "Hears what the speakers play and shows its key, chord, tempo and meter, with the last songs and their key changes.",
   "kinds": [

@@ -10,6 +10,7 @@
   "chord.now": "Chord now: %1",
   "bpm": "BPM",
   "meter.unsure": "%1?",
+  "poly.against": "%1 against %2",
   "song.keys": "This song: %1",
   "song.changeAt": "%1 at %2",
   "recent": "Recent songs",
