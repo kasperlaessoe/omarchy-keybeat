@@ -1,0 +1,57 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: JSON parses
+        run: for f in manifest.json i18n/*.json; do jq empty "$f"; done
+
+      - name: Manifest is complete
+        run: |
+          jq -e '.schemaVersion == 1
+            and .id == "kasper.keybeat"
+            and (.version | test("^[0-9]+\\.[0-9]+\\.[0-9]+$"))
+            and (.kinds | index("bar-widget") and index("service"))
+            and .barWidget.displayName' manifest.json
+          for f in $(jq -r '.entryPoints[]' manifest.json); do
+            test -f "$f" || { echo "::error::entry point $f is missing"; exit 1; }
+          done
+          # Every setting has a default, and the defaults agree.
+          jq -e '.barWidget as $w | all($w.schema[]; $w.defaults[.key] == .defaultValue)' manifest.json
+
+      - name: Every language has every string
+        run: |
+          jq -r 'keys[]' i18n/en.json | sort > /tmp/en
+          for f in i18n/*.json; do
+            jq -r 'keys[]' "$f" | sort | diff /tmp/en - \
+              || { echo "::error file=$f::strings differ from en.json"; exit 1; }
+          done
+
+      - name: Every string the QML uses exists
+        run: |
+          grep -ohE 'strings\.tn?\("[^"]+"' *.qml | sed -E 's/.*\("//; s/"$//' | sort -u | while read -r key; do
+            jq -e --arg k "$key" 'has($k)' i18n/en.json > /dev/null \
+              || { echo "::error::string '$key' is missing from en.json"; exit 1; }
+          done
+
+      - name: Text is plain text
+        # Song titles come from media players; a bare Text would render markup.
+        run: |
+          if grep -nE '(^|[^A-Za-z.])Text \{' *.qml | grep -v 'component PlainText: Text {'; then
+            echo "::error::use PlainText (textFormat: Text.PlainText), not Text"
+            exit 1
+          fi
+
+      - name: No symlinks
+        run: test -z "$(find . -type l -not -path './.git/*')"

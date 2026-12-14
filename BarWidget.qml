@@ -1,0 +1,464 @@
+import QtQuick
+import Quickshell
+import qs.Commons
+import qs.Commons as Commons
+import qs.Ui
+
+// Key & Beat: the key, chord and tempo of what the speakers play.
+//
+// Display only. The analyser and its state live in Service.qml, shared by
+// every copy of the widget (one per bar/monitor).
+BarWidget {
+  id: root
+  moduleName: "kasper.keybeat"
+
+  // The service may register after the widget is built; look again briefly.
+  property var svc: null
+  property int lookups: 0
+  function findService() {
+    svc = root.bar && root.bar.shell ? root.bar.shell.serviceFor("kasper.keybeat") : null
+    if (!svc && lookups < 40) { lookups++; serviceLookup.restart() }
+  }
+  onBarChanged: { lookups = 0; findService() }
+  Timer { id: serviceLookup; interval: 250; onTriggered: root.findService() }
+
+  readonly property bool listenWhilePlaying: setting("listenWhilePlaying", true) !== false
+  readonly property bool showChord: setting("showChord", false) === true
+  // "now" follows modulations; "overall" is the whole song's key (classical).
+  readonly property bool barShowsOverall: setting("barKey", "now") === "overall"
+  readonly property bool pulseOn: setting("pulse", true) !== false
+  readonly property int historySize: Math.max(1, Math.min(50, Math.round(Number(setting("historySize", 10)) || 10)))
+
+  readonly property int beatOffset: Math.max(-500, Math.min(1000, Math.round(Number(setting("beatOffset", 0)) || 0)))
+
+  function pushSettings() { if (svc) svc.configure(listenWhilePlaying, historySize, beatOffset) }
+  onBeatOffsetChanged: pushSettings()
+  onSvcChanged: pushSettings()
+  onListenWhilePlayingChanged: pushSettings()
+  onHistorySizeChanged: pushSettings()
+  Component.onCompleted: findService()
+
+  // Mirrors of the service's state (plain bindings, so a preview can set them).
+  property bool running: svc ? svc.running : false
+  property bool silent: svc ? svc.silent : true
+  property real bpm: svc ? svc.bpm : 0
+  property int keyTonic: svc ? svc.keyTonic : -1
+  property bool keyMinor: svc ? svc.keyMinor : false
+  property int homeTonic: svc ? svc.homeTonic : -1
+  property bool homeMinor: svc ? svc.homeMinor : false
+  property int chordTonic: svc ? svc.chordTonic : -1
+  property bool chordMinor: svc ? svc.chordMinor : false
+  property var chroma: svc ? svc.chroma : [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+  property var track: svc ? svc.track : null
+  property var history: svc ? svc.history : []
+  readonly property string errorText: !svc ? ""
+    : svc.error === "missing" ? strings.t("error.missing").arg(svc.installHint)
+    : svc.error === "failed" ? strings.t("error.failed").arg(svc.errorDetail)
+    : ""
+
+  property bool popupOpen: false
+  function close() { popupOpen = false }
+  function toggle() { popupOpen = !popupOpen }
+  function toggleListening() { if (svc) svc.toggleListening() }
+  function reanalyse() { if (svc) svc.reanalyse() }
+
+  Connections {
+    target: root.svc
+    function onBeat() { if (root.pulseOn) beatFlash.restart() }
+  }
+
+  // ---- naming ---------------------------------------------------------------
+
+  readonly property var majorNames: ["C", "D♭", "D", "E♭", "E", "F", "F♯", "G", "A♭", "A", "B♭", "B"]
+  readonly property var minorNames: ["C", "C♯", "D", "E♭", "E", "F", "F♯", "G", "G♯", "A", "B♭", "B"]
+  readonly property var noteNames: ["C", "C♯", "D", "E♭", "E", "F", "F♯", "G", "A♭", "A", "B♭", "B"]
+  readonly property var majorScale: [0, 2, 4, 5, 7, 9, 11]
+  readonly property var minorScale: [0, 2, 3, 5, 7, 8, 10]
+
+  function keyShort(tonic, minor) {
+    if (tonic < 0) return "–"
+    return minor ? minorNames[tonic] + "m" : majorNames[tonic]
+  }
+  function keyLong(tonic, minor) {
+    if (tonic < 0) return "–"
+    return strings.t(minor ? "key.minor" : "key.major").arg(minor ? minorNames[tonic] : majorNames[tonic])
+  }
+  function chordName(tonic, minor) {
+    return tonic < 0 ? "–" : noteNames[tonic] + (minor ? "m" : "")
+  }
+  function keysLine(keys) {
+    var parts = []
+    for (var i = 0; i < keys.length; i++) parts.push(keyShort(keys[i].tonic, keys[i].minor))
+    // A wandering piece: the start and where it ended up.
+    if (parts.length > 5) parts = parts.slice(0, 2).concat(["…"], parts.slice(-2))
+    return parts.join(" → ")
+  }
+  function entryKey(e) {
+    var k = e.home || (e.keys.length > 0 ? e.keys[0] : null)
+    return k ? keyShort(k.tonic, k.minor) : "–"
+  }
+  function clock(seconds) {
+    var s = Math.max(0, Math.round(seconds))
+    var m = Math.floor(s / 60)
+    s = s % 60
+    return Commons.I18n.formatNumber(m) + ":" + (s < 10 ? Commons.I18n.formatNumber(0) : "") + Commons.I18n.formatNumber(s)
+  }
+  function inKey(pc) {
+    if (keyTonic < 0) return false
+    var scale = keyMinor ? minorScale : majorScale
+    return scale.indexOf((pc - keyTonic + 12) % 12) >= 0
+  }
+
+  readonly property bool hasKey: running && keyTonic >= 0
+  readonly property string barText: {
+    if (!root.running) return "\u{F0F74}"
+    if (keyTonic < 0 && bpm <= 0) return "\u{F075A} …"
+    var parts = [barShowsOverall && homeTonic >= 0 ? keyShort(homeTonic, homeMinor) : keyShort(keyTonic, keyMinor)]
+    if (showChord && chordTonic >= 0) parts.push(chordName(chordTonic, chordMinor))
+    if (bpm > 0) parts.push(Commons.I18n.formatNumber(Math.round(bpm)))
+    return "\u{F075A} " + parts.join(" · ")
+  }
+
+  Translations { id: strings; directory: Qt.resolvedUrl("i18n") }
+
+  // ---- bar ---------------------------------------------------------------------
+
+  implicitWidth: button.implicitWidth
+  implicitHeight: button.implicitHeight
+
+  WidgetButton {
+    id: button
+    anchors.fill: parent
+    bar: root.bar
+    text: root.barText
+    dimmed: !root.running || root.silent
+    tooltipText: !root.running ? (root.errorText || strings.t("tooltip.off"))
+      : root.hasKey ? strings.t("tooltip.on").arg(root.keyLong(root.keyTonic, root.keyMinor)).arg(Commons.I18n.formatNumber(Math.round(root.bpm)))
+      : strings.t("tooltip.waiting")
+    onPressed: function(mouseButton) {
+      if (mouseButton === Qt.RightButton) root.toggleListening()
+      else root.toggle()
+    }
+  }
+
+  // A short underline that flashes on each beat.
+  Rectangle {
+    id: beatMark
+    anchors.horizontalCenter: parent.horizontalCenter
+    anchors.bottom: parent.bottom
+    anchors.bottomMargin: Style.space(3)
+    width: Math.max(Style.space(8), button.labelWidth * 0.5)
+    height: Math.max(1, Style.space(2))
+    radius: height / 2
+    color: Commons.Color.accent
+    opacity: 0
+    visible: root.running && root.pulseOn
+  }
+  SequentialAnimation {
+    id: beatFlash
+    PropertyAction { target: beatMark; property: "opacity"; value: 0.95 }
+    NumberAnimation { target: beatMark; property: "opacity"; to: 0; duration: Style.duration(220); easing.type: Easing.OutCubic }
+  }
+
+  // ---- card ---------------------------------------------------------------------
+
+  component PlainText: Text {
+    textFormat: Text.PlainText
+    color: Commons.Color.popups.text
+    font.family: Style.font.family
+    font.pixelSize: Style.font.body
+    elide: Text.ElideRight
+  }
+
+  component SmallButton: Button {
+    fontSize: Style.font.bodySmall
+    verticalPadding: Style.space(3)
+    horizontalPadding: Style.space(8)
+    bordered: true
+    foreground: Commons.Color.popups.text
+    opacity: enabled ? 1 : 0.45
+  }
+
+  PopupCard {
+    id: popup
+    anchorItem: root
+    bar: root.bar
+    owner: root
+    open: root.popupOpen
+    contentWidth: popup.fittedContentWidth(Style.space(380))
+    contentHeight: popup.fittedContentHeight(column.implicitHeight, Style.space(760))
+
+    Column {
+      id: column
+      width: parent.width
+      spacing: Style.space(12)
+
+      // Title and state.
+      Item {
+        width: parent.width
+        height: Math.max(titleText.implicitHeight, stateText.implicitHeight)
+        PlainText {
+          id: titleText
+          anchors.left: parent.left
+          anchors.verticalCenter: parent.verticalCenter
+          text: strings.t("title")
+          font.pixelSize: Style.font.subtitle
+          font.bold: true
+        }
+        PlainText {
+          id: stateText
+          anchors.right: parent.right
+          anchors.verticalCenter: parent.verticalCenter
+          text: !root.running ? strings.t("status.off") : root.silent ? strings.t("status.waiting") : strings.t("status.listening")
+          font.pixelSize: Style.font.caption
+          opacity: 0.6
+        }
+      }
+
+      // Now playing.
+      Column {
+        visible: root.track !== null && root.track.title !== ""
+        width: parent.width
+        spacing: Style.space(1)
+        PlainText { width: parent.width; text: root.track ? root.track.title : ""; font.bold: true }
+        PlainText { width: parent.width; text: root.track ? root.track.artist : ""; font.pixelSize: Style.font.caption; opacity: 0.6 }
+      }
+
+      // Key and tempo.
+      Item {
+        visible: root.running
+        width: parent.width
+        height: Math.max(keyColumn.implicitHeight, bpmColumn.implicitHeight)
+
+        Column {
+          id: keyColumn
+          anchors.left: parent.left
+          anchors.right: bpmColumn.left
+          anchors.rightMargin: Style.space(8)
+          spacing: Style.space(2)
+          PlainText {
+            width: parent.width
+            text: root.keyTonic >= 0 ? root.keyLong(root.keyTonic, root.keyMinor) : strings.t("key.none")
+            font.pixelSize: Style.font.display
+            font.bold: true
+          }
+          PlainText {
+            width: parent.width
+            visible: root.homeTonic >= 0
+            text: strings.t("key.overall").arg(root.keyLong(root.homeTonic, root.homeMinor))
+            font.pixelSize: Style.font.bodySmall
+            font.bold: root.homeTonic !== root.keyTonic || root.homeMinor !== root.keyMinor
+          }
+          PlainText {
+            width: parent.width
+            text: strings.t("chord.now").arg(root.chordName(root.chordTonic, root.chordMinor))
+            font.pixelSize: Style.font.bodySmall
+            opacity: 0.75
+          }
+        }
+
+        Column {
+          id: bpmColumn
+          anchors.right: parent.right
+          spacing: Style.space(2)
+          Row {
+            anchors.right: parent.right
+            spacing: Style.space(6)
+            Rectangle {
+              id: beatDot
+              anchors.verticalCenter: parent.verticalCenter
+              width: Style.space(8)
+              height: width
+              radius: width / 2
+              color: Commons.Color.accent
+              opacity: beatMark.opacity * 0.85 + 0.15
+            }
+            PlainText {
+              text: root.bpm > 0 ? Commons.I18n.formatNumber(Math.round(root.bpm)) : "–"
+              font.pixelSize: Style.font.display
+              font.bold: true
+            }
+          }
+          PlainText {
+            anchors.right: parent.right
+            text: strings.t("bpm")
+            font.pixelSize: Style.font.bodySmall
+            opacity: 0.75
+          }
+        }
+      }
+
+      // Chroma: how much of each note is sounding now; the key's notes in colour.
+      Row {
+        id: chromaRow
+        visible: root.running
+        width: parent.width
+        spacing: Style.space(3)
+        readonly property real barWidth: (width - spacing * 11) / 12
+
+        Repeater {
+          model: 12
+          delegate: Column {
+            id: pcItem
+            required property int index
+            readonly property bool tonic: index === root.keyTonic
+            readonly property bool scale: root.inKey(index)
+            width: chromaRow.barWidth
+            spacing: Style.space(3)
+
+            Item {
+              width: parent.width
+              height: Style.space(48)
+              Rectangle {
+                anchors.bottom: parent.bottom
+                width: parent.width
+                height: Math.max(Style.space(2), parent.height * (root.chroma[pcItem.index] || 0))
+                radius: Style.space(2)
+                color: pcItem.scale ? Commons.Color.accent : Commons.Color.popups.text
+                opacity: pcItem.tonic ? 1 : pcItem.scale ? 0.6 : 0.22
+                Behavior on height { NumberAnimation { duration: Style.duration(90); easing.type: Easing.OutCubic } }
+              }
+            }
+            PlainText {
+              width: parent.width
+              horizontalAlignment: Text.AlignHCenter
+              elide: Text.ElideNone
+              text: root.noteNames[pcItem.index]
+              font.pixelSize: Style.font.caption
+              font.bold: pcItem.tonic
+              opacity: pcItem.scale ? 1 : 0.5
+            }
+          }
+        }
+      }
+
+      // This song's key timeline.
+      PlainText {
+        visible: root.track !== null && root.track.keys.length > 0
+        width: parent.width
+        wrapMode: Text.Wrap
+        elide: Text.ElideNone
+        font.pixelSize: Style.font.bodySmall
+        text: {
+          if (!root.track) return ""
+          var parts = []
+          for (var i = 0; i < root.track.keys.length; i++) {
+            var k = root.track.keys[i]
+            parts.push(strings.t("song.changeAt").arg(root.keyShort(k.tonic, k.minor)).arg(root.clock(k.at)))
+          }
+          return strings.t("song.keys").arg(parts.join("  →  "))
+        }
+      }
+
+      Rectangle { width: parent.width; height: 1; color: Commons.Color.popups.text; opacity: 0.12 }
+
+      PlainText {
+        width: parent.width
+        text: strings.t("recent")
+        font.pixelSize: Style.font.subtitle
+        font.bold: true
+      }
+
+      PlainText {
+        visible: root.history.length === 0
+        width: parent.width
+        wrapMode: Text.Wrap
+        elide: Text.ElideNone
+        text: strings.t("recent.empty")
+        font.pixelSize: Style.font.bodySmall
+        opacity: 0.6
+      }
+
+      Column {
+        width: parent.width
+        spacing: Style.space(8)
+        Repeater {
+          model: root.history
+          delegate: Item {
+            id: row
+            required property var modelData
+            readonly property bool changed: modelData.keys.length > 1
+            width: column.width
+            height: Math.max(songText.implicitHeight, keyText.implicitHeight)
+
+            Column {
+              id: songText
+              anchors.left: parent.left
+              anchors.right: keyText.left
+              anchors.rightMargin: Style.space(10)
+              anchors.verticalCenter: parent.verticalCenter
+              spacing: Style.space(1)
+              PlainText { width: parent.width; text: row.modelData.title || strings.t("untitled") }
+              PlainText {
+                width: parent.width
+                text: row.modelData.artist
+                visible: text !== ""
+                font.pixelSize: Style.font.caption
+                opacity: 0.6
+              }
+            }
+
+            Column {
+              id: keyText
+              anchors.right: parent.right
+              anchors.verticalCenter: parent.verticalCenter
+              spacing: Style.space(1)
+              PlainText {
+                anchors.right: parent.right
+                text: (row.changed ? "\u{F0535} " : "") + root.entryKey(row.modelData)
+                font.bold: true
+                color: row.changed ? Commons.Color.accent : Commons.Color.popups.text
+                elide: Text.ElideNone
+              }
+              PlainText {
+                anchors.right: parent.right
+                text: [
+                  row.changed ? root.keysLine(row.modelData.keys) : "",
+                  row.modelData.bpm > 0 ? strings.t("recent.bpm").arg(Commons.I18n.formatNumber(Math.round(row.modelData.bpm))) : ""
+                ].filter(function(s) { return s }).join(" · ")
+                font.pixelSize: Style.font.caption
+                opacity: 0.6
+                elide: Text.ElideNone
+              }
+            }
+          }
+        }
+      }
+
+      PlainText {
+        visible: root.errorText !== ""
+        width: parent.width
+        text: root.errorText
+        color: Commons.Color.urgent
+        font.pixelSize: Style.font.bodySmall
+        wrapMode: Text.Wrap
+        elide: Text.ElideNone
+        maximumLineCount: 4
+      }
+
+      Row {
+        spacing: Style.space(6)
+        SmallButton {
+          text: root.running ? strings.t("button.stop") : strings.t("button.listen")
+          iconText: root.running ? "\u{F075B}" : "\u{F075A}"
+          onClicked: root.toggleListening()
+        }
+        SmallButton {
+          text: strings.t("button.reset")
+          iconText: "\u{F0709}"
+          enabled: root.running
+          onClicked: root.reanalyse()
+        }
+      }
+
+      PlainText {
+        width: parent.width
+        wrapMode: Text.Wrap
+        elide: Text.ElideNone
+        text: strings.t("footnote")
+        font.pixelSize: Style.font.caption
+        opacity: 0.5
+      }
+    }
+  }
+}

@@ -1,0 +1,82 @@
+{
+  "schemaVersion": 1,
+  "id": "kasper.keybeat",
+  "name": "Key & Beat",
+  "version": "0.2.0",
+  "author": "kasper",
+  "description": "Hears what the speakers play and shows its key, chord and tempo, with the last songs and their key changes.",
+  "kinds": [
+    "service",
+    "bar-widget"
+  ],
+  "entryPoints": {
+    "service": "Service.qml",
+    "barWidget": "BarWidget.qml"
+  },
+  "barWidget": {
+    "displayName": "Key & Beat",
+    "description": "Live key and BPM of the music playing. Click for chroma, chords and the last songs' key changes; right click starts or stops listening.",
+    "category": "Media",
+    "allowMultiple": false,
+    "defaultSection": "right",
+    "defaults": {
+      "listenWhilePlaying": true,
+      "showChord": false,
+      "pulse": true,
+      "historySize": 10,
+      "beatOffset": 0,
+      "barKey": "now"
+    },
+    "schema": [
+      {
+        "key": "listenWhilePlaying",
+        "type": "boolean",
+        "label": "Listen whenever a media player is playing",
+        "defaultValue": true,
+        "description": "Analyses the default audio output on this computer while Spotify or another MPRIS player plays. Nothing is recorded or sent anywhere."
+      },
+      {
+        "key": "barKey",
+        "type": "enum",
+        "label": "Key shown in the bar",
+        "options": [
+          "now",
+          "overall"
+        ],
+        "defaultValue": "now",
+        "description": "now follows the music as it modulates; overall is the key of the whole song so far, steadier for classical pieces that wander."
+      },
+      {
+        "key": "showChord",
+        "type": "boolean",
+        "label": "Show the current chord in the bar",
+        "defaultValue": false
+      },
+      {
+        "key": "pulse",
+        "type": "boolean",
+        "label": "Flash on the beat",
+        "defaultValue": true
+      },
+      {
+        "key": "beatOffset",
+        "type": "integer",
+        "label": "Beat flash offset (ms)",
+        "min": -500,
+        "max": 1000,
+        "step": 10,
+        "defaultValue": 0,
+        "description": "Added to the delay PipeWire reports for the output (e.g. ~190 ms for Bluetooth headphones). Raise it if the flash comes before the beat, lower it if after."
+      },
+      {
+        "key": "historySize",
+        "type": "integer",
+        "label": "Songs to remember",
+        "min": 1,
+        "max": 50,
+        "step": 1,
+        "defaultValue": 10
+      }
+    ]
+  }
+}
