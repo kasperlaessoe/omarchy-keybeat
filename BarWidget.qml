@@ -24,6 +24,7 @@ BarWidget {
 
   readonly property bool listenWhilePlaying: setting("listenWhilePlaying", true) !== false
   readonly property bool showChord: setting("showChord", false) === true
+  readonly property bool showMeter: setting("showMeter", false) === true
   // "now" follows modulations; "overall" is the whole song's key (classical).
   readonly property bool barShowsOverall: setting("barKey", "now") === "overall"
   readonly property bool pulseOn: setting("pulse", true) !== false
@@ -48,6 +49,10 @@ BarWidget {
   property bool homeMinor: svc ? svc.homeMinor : false
   property int chordTonic: svc ? svc.chordTonic : -1
   property bool chordMinor: svc ? svc.chordMinor : false
+  property int meterBeats: svc ? svc.meterBeats : 0
+  property bool meterCompound: svc ? svc.meterCompound : false
+  property bool meterSure: svc ? svc.meterSure : false
+  property int barPosition: svc ? svc.barPosition : 0
   property var chroma: svc ? svc.chroma : [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
   property var track: svc ? svc.track : null
   property var history: svc ? svc.history : []
@@ -64,7 +69,11 @@ BarWidget {
 
   Connections {
     target: root.svc
-    function onBeat() { if (root.pulseOn) beatFlash.restart() }
+    function onBeat(bar) {
+      if (!root.pulseOn) return
+      beatMark.downbeat = bar === 1
+      beatFlash.restart()
+    }
   }
 
   // ---- naming ---------------------------------------------------------------
@@ -86,6 +95,16 @@ BarWidget {
   function chordName(tonic, minor) {
     return tonic < 0 ? "–" : noteNames[tonic] + (minor ? "m" : "")
   }
+  // Same names as the analyser's Meter::signature().
+  function meterName(beats, compound) {
+    if (beats < 2) return ""
+    if (compound && beats >= 2 && beats <= 4) return Commons.I18n.formatNumber(beats * 3) + "/" + Commons.I18n.formatNumber(8)
+    if (!compound && beats === 7) return Commons.I18n.formatNumber(7) + "/" + Commons.I18n.formatNumber(8)
+    return Commons.I18n.formatNumber(beats) + "/" + Commons.I18n.formatNumber(4)
+  }
+  readonly property string meterText: meterBeats < 2 ? ""
+    : meterSure ? meterName(meterBeats, meterCompound)
+    : strings.t("meter.unsure").arg(meterName(meterBeats, meterCompound))
   function keysLine(keys) {
     var parts = []
     for (var i = 0; i < keys.length; i++) parts.push(keyShort(keys[i].tonic, keys[i].minor))
@@ -116,6 +135,7 @@ BarWidget {
     var parts = [barShowsOverall && homeTonic >= 0 ? keyShort(homeTonic, homeMinor) : keyShort(keyTonic, keyMinor)]
     if (showChord && chordTonic >= 0) parts.push(chordName(chordTonic, chordMinor))
     if (bpm > 0) parts.push(Commons.I18n.formatNumber(Math.round(bpm)))
+    if (showMeter && meterSure && meterBeats >= 2) parts.push(meterName(meterBeats, meterCompound))
     return "\u{F075A} " + parts.join(" · ")
   }
 
@@ -141,13 +161,14 @@ BarWidget {
     }
   }
 
-  // A short underline that flashes on each beat.
+  // A short underline that flashes on each beat, wider on the downbeat.
   Rectangle {
     id: beatMark
+    property bool downbeat: false
     anchors.horizontalCenter: parent.horizontalCenter
     anchors.bottom: parent.bottom
     anchors.bottomMargin: Style.space(3)
-    width: Math.max(Style.space(8), button.labelWidth * 0.5)
+    width: Math.max(Style.space(8), button.labelWidth * (downbeat ? 0.9 : 0.5))
     height: Math.max(1, Style.space(2))
     radius: height / 2
     color: Commons.Color.accent
@@ -285,6 +306,37 @@ BarWidget {
             font.pixelSize: Style.font.bodySmall
             opacity: 0.75
           }
+          // The meter, with a dot per beat of the bar and the current one lit.
+          Row {
+            anchors.right: parent.right
+            visible: root.meterBeats >= 2
+            spacing: Style.space(6)
+            Row {
+              anchors.verticalCenter: parent.verticalCenter
+              spacing: Style.space(3)
+              visible: root.meterSure
+              Repeater {
+                model: root.meterSure ? root.meterBeats : 0
+                delegate: Rectangle {
+                  required property int index
+                  readonly property bool current: root.barPosition === index + 1
+                  anchors.verticalCenter: parent.verticalCenter
+                  width: index === 0 ? Style.space(7) : Style.space(5)
+                  height: width
+                  radius: width / 2
+                  color: current ? Commons.Color.accent : Commons.Color.popups.text
+                  opacity: current ? 1 : 0.25
+                }
+              }
+            }
+            PlainText {
+              text: root.meterText
+              font.pixelSize: Style.font.bodySmall
+              font.bold: root.meterSure
+              opacity: root.meterSure ? 1 : 0.6
+              elide: Text.ElideNone
+            }
+          }
         }
       }
 
@@ -414,6 +466,7 @@ BarWidget {
                 anchors.right: parent.right
                 text: [
                   row.changed ? root.keysLine(row.modelData.keys) : "",
+                  row.modelData.meter ? root.meterName(row.modelData.meter.beats, row.modelData.meter.compound) : "",
                   row.modelData.bpm > 0 ? strings.t("recent.bpm").arg(Commons.I18n.formatNumber(Math.round(row.modelData.bpm))) : ""
                 ].filter(function(s) { return s }).join(" · ")
                 font.pixelSize: Style.font.caption

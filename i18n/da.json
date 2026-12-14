@@ -9,6 +9,7 @@
   "key.overall": "Samlet: %1",
   "chord.now": "Akkord nu: %1",
   "bpm": "BPM",
+  "meter.unsure": "%1?",
   "song.keys": "Denne sang: %1",
   "song.changeAt": "%1 ved %2",
   "recent": "Seneste sange",

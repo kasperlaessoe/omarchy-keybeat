@@ -9,6 +9,7 @@
   "key.overall": "Overall: %1",
   "chord.now": "Chord now: %1",
   "bpm": "BPM",
+  "meter.unsure": "%1?",
   "song.keys": "This song: %1",
   "song.changeAt": "%1 at %2",
   "recent": "Recent songs",

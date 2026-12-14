@@ -2,9 +2,9 @@
   "schemaVersion": 1,
   "id": "kasper.keybeat",
   "name": "Key & Beat",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "author": "kasper",
-  "description": "Hears what the speakers play and shows its key, chord and tempo, with the last songs and their key changes.",
+  "description": "Hears what the speakers play and shows its key, chord, tempo and meter, with the last songs and their key changes.",
   "kinds": [
     "service",
     "bar-widget"
@@ -15,13 +15,14 @@
   },
   "barWidget": {
     "displayName": "Key & Beat",
-    "description": "Live key and BPM of the music playing. Click for chroma, chords and the last songs' key changes; right click starts or stops listening.",
+    "description": "Live key and BPM of the music playing. Click for the meter, chroma, chords and the last songs' key changes; right click starts or stops listening.",
     "category": "Media",
     "allowMultiple": false,
     "defaultSection": "right",
     "defaults": {
       "listenWhilePlaying": true,
       "showChord": false,
+      "showMeter": false,
       "pulse": true,
       "historySize": 10,
       "beatOffset": 0,
@@ -53,10 +54,18 @@
         "defaultValue": false
       },
       {
+        "key": "showMeter",
+        "type": "boolean",
+        "label": "Show the meter in the bar",
+        "defaultValue": false,
+        "description": "Adds the time signature (4/4, 3/4, 6/8…) once the music has made it clear."
+      },
+      {
         "key": "pulse",
         "type": "boolean",
         "label": "Flash on the beat",
-        "defaultValue": true
+        "defaultValue": true,
+        "description": "A short underline on each beat, wider on the first beat of the bar once the meter is known."
       },
       {
         "key": "beatOffset",

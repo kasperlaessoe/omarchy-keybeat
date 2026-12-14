@@ -40,7 +40,8 @@ Item {
     }
   }
 
-  signal beat()
+  // bar: the beat's place in the bar (1 = downbeat), 0 while the meter is unknown.
+  signal beat(int bar)
 
   // ---- when to listen ---------------------------------------------------
 
@@ -113,6 +114,13 @@ Item {
   property bool homeMinor: false
   property int chordTonic: -1
   property bool chordMinor: false
+  // Beats in a bar (2–7, 0 = not yet known), and whether each beat divides
+  // in three (6/8, 9/8, 12/8). meterSure is false for a likely-but-unproven
+  // meter, shown with a question mark.
+  property int meterBeats: 0
+  property bool meterCompound: false
+  property bool meterSure: false
+  property int barPosition: 0
   property var chroma: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
   property var track: null
   property var history: []
@@ -248,6 +256,10 @@ Item {
     chordTonic = -1
     keyConf = 0
     homeTonic = -1
+    meterBeats = 0
+    meterCompound = false
+    meterSure = false
+    barPosition = 0
     chroma = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
     track = null
   }
@@ -267,6 +279,14 @@ Item {
     var n = Number(v)
     return v !== null && v !== undefined && isFinite(n) && n >= 0 && n < 12 ? Math.floor(n) : -1
   }
+  function beatsIn(v) {
+    var n = Number(v)
+    return v !== null && v !== undefined && isFinite(n) && n >= 2 && n <= 7 ? Math.floor(n) : 0
+  }
+  function cleanMeter(v) {
+    if (!v || typeof v !== "object" || beatsIn(v.beats) === 0) return null
+    return { beats: beatsIn(v.beats), compound: v.compound === true }
+  }
   function cleanKeys(list) {
     var out = []
     if (!Array.isArray(list)) return out
@@ -285,7 +305,8 @@ Item {
       bpm: num(e.bpm, 0, 400, 0),
       updated: num(e.updated, 0, 1e11, 0),
       keys: cleanKeys(e.keys),
-      home: e.home && pitch(e.home.tonic) >= 0 ? { tonic: pitch(e.home.tonic), minor: e.home.minor === true } : null
+      home: e.home && pitch(e.home.tonic) >= 0 ? { tonic: pitch(e.home.tonic), minor: e.home.minor === true } : null,
+      meter: cleanMeter(e.meter)
     }
   }
   function cleanEntries(list) {
@@ -304,7 +325,9 @@ Item {
     try { m = JSON.parse(line) } catch (e) { return }
     if (!m || typeof m !== "object") return
     if (m.type === "beat") {
-      root.beat()
+      var b = Number(m.bar)
+      barPosition = isFinite(b) && b >= 1 && b <= 7 ? Math.floor(b) : 0
+      root.beat(barPosition)
     } else if (m.type === "status") {
       silent = m.silent === true
       bpm = num(m.bpm, 0, 400, 0)
@@ -315,6 +338,11 @@ Item {
       homeMinor = m.homeMinor === true
       chordTonic = pitch(m.chord)
       chordMinor = m.chordMinor === true
+      var named = beatsIn(m.meter)
+      var guess = named === 0 ? cleanMeter(m.meterGuess) : null
+      meterBeats = named || (guess ? guess.beats : 0)
+      meterCompound = named ? m.compound === true : (guess ? guess.compound : false)
+      meterSure = named !== 0
       if (Array.isArray(m.chroma) && m.chroma.length === 12) {
         var c = []
         for (var i = 0; i < 12; i++) c.push(num(m.chroma[i], 0, 1, 0))
