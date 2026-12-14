@@ -63,9 +63,9 @@
       {
         "key": "pulse",
         "type": "boolean",
-        "label": "Flash on the beat",
+        "label": "Show the beat",
         "defaultValue": true,
-        "description": "A short underline on each beat, wider on the first beat of the bar once the meter is known."
+        "description": "A short underline that flashes on each beat. Once the meter is known it becomes a ticker with a segment per beat of the bar, the current one lit."
       },
       {
         "key": "beatOffset",

@@ -71,7 +71,6 @@ BarWidget {
     target: root.svc
     function onBeat(bar) {
       if (!root.pulseOn) return
-      beatMark.downbeat = bar === 1
       beatFlash.restart()
     }
   }
@@ -161,19 +160,45 @@ BarWidget {
     }
   }
 
-  // A short underline that flashes on each beat, wider on the downbeat.
-  Rectangle {
-    id: beatMark
-    property bool downbeat: false
+  // Once the meter is known, the underline is a ticker: a segment per beat
+  // of the bar, the current one lit and the downbeat's a little wider.
+  readonly property bool ticker: running && pulseOn && meterSure && meterBeats >= 2 && barPosition > 0
+  Row {
+    id: tickerRow
+    readonly property real span: Math.max(Style.space(14) * root.meterBeats, button.labelWidth * 0.8)
+    readonly property real unit: (span - spacing * (root.meterBeats - 1)) / (root.meterBeats + 0.5)
     anchors.horizontalCenter: parent.horizontalCenter
     anchors.bottom: parent.bottom
     anchors.bottomMargin: Style.space(3)
-    width: Math.max(Style.space(8), button.labelWidth * (downbeat ? 0.9 : 0.5))
+    spacing: Style.space(3)
+    visible: root.ticker
+    Repeater {
+      model: root.ticker ? root.meterBeats : 0
+      delegate: Rectangle {
+        required property int index
+        readonly property bool current: root.barPosition === index + 1
+        width: tickerRow.unit * (index === 0 ? 1.5 : 1)
+        height: Math.max(1, Style.space(2))
+        radius: height / 2
+        color: current ? Commons.Color.accent : button.foreground
+        // beatMark's opacity is the flash level, even while it's hidden.
+        opacity: current ? 0.5 + 0.5 * beatMark.opacity : 0.4
+      }
+    }
+  }
+
+  // Before that, a short underline that flashes on each beat.
+  Rectangle {
+    id: beatMark
+    anchors.horizontalCenter: parent.horizontalCenter
+    anchors.bottom: parent.bottom
+    anchors.bottomMargin: Style.space(3)
+    width: Math.max(Style.space(8), button.labelWidth * 0.5)
     height: Math.max(1, Style.space(2))
     radius: height / 2
     color: Commons.Color.accent
     opacity: 0
-    visible: root.running && root.pulseOn
+    visible: root.running && root.pulseOn && !root.ticker
   }
   SequentialAnimation {
     id: beatFlash
