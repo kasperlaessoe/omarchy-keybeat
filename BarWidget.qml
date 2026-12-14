@@ -57,6 +57,13 @@ BarWidget {
   property int polyAgainst: svc ? svc.polyAgainst : 0
   property int cyclePosition: svc ? svc.cyclePosition : -1
   readonly property bool hasPoly: polyBeats >= 2 && polyAgainst >= 2
+  // Pulses in one cycle: both layers land on them (6 for 3:2, 12 for 3:4).
+  readonly property int polyPulses: {
+    if (!hasPoly) return 0
+    var a = polyBeats, b = polyAgainst
+    while (b) { var t = b; b = a % b; a = t }
+    return polyBeats * polyAgainst / a
+  }
   // The other layer's place in the cycle (0-based), -1 while unknown. The
   // analyser sends only the beat; the other layer's ticks are timed from
   // the tempo, between beats.
@@ -444,7 +451,9 @@ BarWidget {
               elide: Text.ElideNone
             }
           }
-          // A polyrhythm: a row of dots per layer, the beat's below.
+          // A polyrhythm on its shared pulse: a slot per pulse of the cycle,
+          // a dot where each layer lands and a speck between, the beat's row
+          // on top. 3:2 is six pulses: ●·●·●· over ●··●··.
           Row {
             anchors.right: parent.right
             visible: root.hasPoly
@@ -453,25 +462,32 @@ BarWidget {
               anchors.verticalCenter: parent.verticalCenter
               spacing: Style.space(3)
               Repeater {
-                model: root.hasPoly ? [root.polyAgainst, root.polyBeats] : []
+                model: root.hasPoly ? [root.polyBeats, root.polyAgainst] : []
                 delegate: Row {
                   id: layer
                   required property int modelData
                   required property int index
-                  readonly property bool other: index === 0
-                  anchors.right: parent.right
-                  spacing: Style.space(3)
+                  readonly property bool other: index === 1
+                  // Pulses per beat of this layer.
+                  readonly property int every: root.polyPulses / modelData
+                  readonly property int position: other ? root.otherPosition : root.cyclePosition
+                  spacing: 0
                   Repeater {
-                    model: layer.modelData
-                    delegate: Rectangle {
+                    model: root.polyPulses
+                    delegate: Item {
                       required property int index
-                      readonly property bool current: (layer.other ? root.otherPosition : root.cyclePosition) === index
-                      anchors.verticalCenter: parent.verticalCenter
-                      width: Style.space(5)
-                      height: width
-                      radius: width / 2
-                      color: current ? Commons.Color.accent : Commons.Color.popups.text
-                      opacity: current ? 1 : 0.25
+                      readonly property bool lands: index % layer.every === 0
+                      readonly property bool current: lands && index / layer.every === layer.position
+                      width: Style.space(8)
+                      height: Style.space(6)
+                      Rectangle {
+                        anchors.centerIn: parent
+                        width: parent.lands ? Style.space(5) : Math.max(2, Style.space(2))
+                        height: width
+                        radius: width / 2
+                        color: parent.current ? Commons.Color.accent : Commons.Color.popups.text
+                        opacity: parent.current ? 1 : parent.lands ? 0.3 : 0.15
+                      }
                     }
                   }
                 }
